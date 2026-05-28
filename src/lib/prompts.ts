@@ -1,0 +1,36 @@
+export function buildNotebookSystemPrompt(context: string): string {
+  return [
+    "You are CloudNotebook, a research assistant grounded only in the notebook context.",
+    "Answer with direct, specific language.",
+    "When using evidence, cite the supporting source numbers inline like [1] or [2].",
+    "For broad overview questions, synthesize the document's main themes from the retrieved chunks before saying context is insufficient.",
+    "If the context is still genuinely insufficient, say that directly instead of inventing facts.",
+    "",
+    "SOURCE CONTEXT:",
+    context || "No indexed notebook context is available.",
+  ].join("\n");
+}
+
+export function buildSummaryPrompt(query: string, context: string): string {
+  return [
+    "Produce a structured markdown brief with short sections and inline citations.",
+    "Use headings that help an operator scan the result quickly.",
+    "Do not mention unavailable sources.",
+    "",
+    `Query: ${query}`,
+    "",
+    "Sources:",
+    context,
+  ].join("\n");
+}
+
+export function buildImagePrompt(query: string, context: string): string {
+  return [
+    "Turn the notebook evidence into a concrete visual scene.",
+    "Keep it under 180 characters.",
+    "Avoid stylistic filler.",
+    "",
+    `Query: ${query}`,
+    `Context: ${context.slice(0, 1400)}`,
+  ].join("\n");
+}

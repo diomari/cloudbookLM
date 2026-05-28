@@ -1,0 +1,4 @@
+CloudNotebook runtime smoke test fixture.
+
+Known fact: the capital of France is Paris.
+Known fact: Cloudflare Workers can run Durable Objects.

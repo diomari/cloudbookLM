@@ -1,0 +1,71 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cloudnotebook",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-05-28",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "ai": {
+    "binding": "AI",
+    "remote": true
+  },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/agents/*"]
+  },
+  "vars": {
+    "APP_NAME": "CloudNotebook",
+    "AI_GATEWAY_ID": "cloudnotebook-gateway",
+    "SEARCH_SCOPE_ID": "cloudnotebook-shared",
+    "CHAT_MODEL": "@cf/meta/llama-4-scout-17b-16e-instruct",
+    "SUMMARY_MODEL": "@cf/meta/llama-4-scout-17b-16e-instruct",
+    "REWRITE_MODEL": "@cf/meta/llama-3.1-8b-instruct",
+    "IMAGE_MODEL": "@cf/black-forest-labs/flux-2-klein-9b",
+    "MAX_SOURCE_BYTES": "4194304"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cloudnotebook-db",
+      "database_id": "6fa7114f-bd5c-4111-b1d5-7280e44f2535"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "R2_BUCKET",
+      "bucket_name": "cloudnotebook-files"
+    }
+  ],
+  "ai_search_namespaces": [
+    {
+      "binding": "AI_SEARCH",
+      "namespace": "default",
+      "remote": true
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "NotebookChatAgent",
+        "class_name": "NotebookChatAgent"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["NotebookChatAgent"]
+    }
+  ],
+  "workflows": [
+    {
+      "binding": "NOTEBOOK_WORKFLOW",
+      "name": "notebook-output-workflow",
+      "class_name": "NotebookWorkflow"
+    }
+  ]
+}
