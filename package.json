@@ -8,7 +8,13 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "tsc --noEmit",
-    "types": "wrangler types .tmp/wrangler-env-runtime.d.ts"
+    "types": "wrangler types .tmp/wrangler-env-runtime.d.ts",
+    "db:migrate:local": "wrangler d1 execute cloudnotebook-db --local --file",
+    "db:migrate": "wrangler d1 execute cloudnotebook-db --remote --file",
+    "db:migrate:all": "for f in migrations/*.sql; do wrangler d1 execute cloudnotebook-db --remote --file \"$f\"; done",
+    "db:init:local": "wrangler d1 execute cloudnotebook-db --local --file schema.sql",
+    "db:init": "wrangler d1 execute cloudnotebook-db --remote --file schema.sql",
+    "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
     "@ai-sdk/react": "^3.0.0",

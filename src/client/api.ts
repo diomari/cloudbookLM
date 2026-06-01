@@ -68,6 +68,14 @@ export async function deleteSource(sourceId: string) {
   return request(`/api/sources/${sourceId}`, { method: "DELETE" });
 }
 
+export async function createQuizJob(notebookId: string) {
+  return request<{ id: string; status: string }>("/api/jobs/quiz", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ notebookId }),
+  });
+}
+
 export async function createJob(kind: "summary" | "image", input: CreateJobRequest) {
   return request<{ id: string; status: string }>(`/api/jobs/${kind}`, {
     method: "POST",

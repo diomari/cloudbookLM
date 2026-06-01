@@ -171,6 +171,27 @@ async function handleDeleteSource(sourceId: string, env: Env): Promise<Response>
   return new Response(null, { status: 204 });
 }
 
+async function handleCreateQuizJob(request: Request, env: Env): Promise<Response> {
+  const body = await readJson<{ notebookId: string }>(request);
+  if (!body.notebookId) {
+    throw new HttpError(400, "notebookId is required");
+  }
+  await requireNotebook(env.DB, body.notebookId);
+
+  const jobId = crypto.randomUUID();
+  const query = "Quiz: 8 questions from indexed sources";
+  await insertJob(env.DB, {
+    id: jobId,
+    notebookId: body.notebookId,
+    kind: "quiz",
+    query,
+    createdAt: Date.now(),
+  });
+  await env.NOTEBOOK_WORKFLOW.create({ id: jobId, params: { jobId } });
+  log("job.queued", { jobId, notebookId: body.notebookId, kind: "quiz" });
+  return json({ id: jobId, status: "queued" }, { status: 202 });
+}
+
 async function handleCreateJob(
   request: Request,
   env: Env,
@@ -260,6 +281,10 @@ async function routeApi(request: Request, env: Env): Promise<Response | null> {
 
   if (pathname.startsWith("/api/sources/") && request.method === "DELETE") {
     return handleDeleteSource(pathname.replace("/api/sources/", ""), env);
+  }
+
+  if (pathname === "/api/jobs/quiz" && request.method === "POST") {
+    return handleCreateQuizJob(request, env);
   }
 
   if (pathname === "/api/jobs/summary" && request.method === "POST") {

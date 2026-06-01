@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import {
   createJob,
   createNotebook,
+  createQuizJob,
   createUrlSource,
   deleteSource,
   getJobOutput,
@@ -18,6 +19,7 @@ import type {
   ChatCitation,
   JobRecord,
   NotebookChatState,
+  QuizArtifact,
   SourceRecord,
 } from "../lib/types";
 
@@ -46,7 +48,109 @@ function formatRole(role: string) {
 }
 
 function formatJobKind(kind: JobRecord["kind"]) {
-  return kind === "summary" ? "Summary" : "Image";
+  if (kind === "summary") return "Summary";
+  if (kind === "image") return "Image";
+  return "Quiz";
+}
+
+interface QuizState {
+  questions: QuizArtifact["questions"];
+  currentIndex: number;
+  selectedIndex: number | null;
+  showFeedback: boolean;
+  score: number;
+  phase: "question" | "results";
+}
+
+function getResultSummary(score: number, total: number): string {
+  if (score >= total - 1) return "Excellent grasp of the material.";
+  if (score >= Math.ceil(total * 0.6)) return "Good understanding. Review the missed questions.";
+  return "Keep studying. Re-read your sources and try again.";
+}
+
+function QuizOverlay({
+  state,
+  onSelect,
+  onNext,
+  onClose,
+}: {
+  state: QuizState;
+  onSelect: (index: number) => void;
+  onNext: () => void;
+  onClose: () => void;
+}) {
+  const question = state.questions[state.currentIndex];
+  const isLast = state.currentIndex === state.questions.length - 1;
+
+  if (state.phase === "results") {
+    return (
+      <div className="quiz-overlay" role="dialog" aria-modal="true" aria-label="Quiz results">
+        <header className="quiz-header">
+          <span className="quiz-wordmark">CloudNotebook Quiz</span>
+        </header>
+        <div className="quiz-body">
+          <div className="quiz-results">
+            <strong className="quiz-score">{state.score} / {state.questions.length}</strong>
+            <p className="quiz-summary">{getResultSummary(state.score, state.questions.length)}</p>
+            <Button variant="primary" size="md" onClick={onClose}>
+              Close
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="quiz-overlay" role="dialog" aria-modal="true" aria-label="Quiz">
+      <header className="quiz-header">
+        <span className="quiz-wordmark">CloudNotebook Quiz</span>
+        <span className="quiz-progress">
+          Question {state.currentIndex + 1} / {state.questions.length}
+        </span>
+      </header>
+      <div className="quiz-body">
+        <p className="quiz-question">{question.question}</p>
+        <div className="quiz-options">
+          {question.options.map((option, i) => {
+            let modifier = "";
+            if (state.showFeedback) {
+              if (i === question.correctIndex) modifier = " quiz-option-correct";
+              else if (i === state.selectedIndex) modifier = " quiz-option-wrong";
+              else modifier = " quiz-option-neutral";
+            } else if (i === state.selectedIndex) {
+              modifier = " quiz-option-selected";
+            }
+            return (
+              <button
+                key={i}
+                className={`quiz-option${modifier}`}
+                onClick={() => !state.showFeedback && onSelect(i)}
+                aria-pressed={state.selectedIndex === i}
+              >
+                {option}
+              </button>
+            );
+          })}
+        </div>
+        {state.showFeedback ? (
+          <div className="quiz-explanation">
+            <strong>
+              {state.selectedIndex === question.correctIndex ? "Correct." : "Incorrect."}
+            </strong>{" "}
+            {question.explanation}
+          </div>
+        ) : null}
+        {state.showFeedback ? (
+          <div className="quiz-footer">
+            <Button variant="primary" size="md" onClick={onNext}>
+              {isLast ? "See results" : "Next"}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 function formatSourceKind(kind: SourceRecord["kind"]) {
@@ -160,11 +264,13 @@ function JobRow({
   preview,
   isExpanded,
   onToggle,
+  onStart,
 }: {
   job: JobRecord;
   preview: JobPreview | null;
   isExpanded: boolean;
   onToggle: (job: JobRecord) => void;
+  onStart: (job: JobRecord) => void;
 }) {
   return (
     <article className={`row ${isExpanded ? "row-expanded" : ""}`}>
@@ -178,9 +284,14 @@ function JobRow({
         </div>
         <div className="row-actions">
           <StatusBadge status={job.status} />
-          {job.status === "done" ? (
+          {job.status === "done" && job.kind !== "quiz" ? (
             <Button variant="secondary" size="sm" onClick={() => onToggle(job)}>
               {isExpanded ? "Hide" : "Preview"}
+            </Button>
+          ) : null}
+          {job.status === "done" && job.kind === "quiz" ? (
+            <Button variant="primary" size="sm" onClick={() => onStart(job)}>
+              Start
             </Button>
           ) : null}
         </div>
@@ -217,6 +328,7 @@ export function App() {
   const [urlInput, setUrlInput] = useState("");
   const [outputPrompt, setOutputPrompt] = useState("");
   const [jobPreview, setJobPreview] = useState<JobPreview | null>(null);
+  const [quizState, setQuizState] = useState<QuizState | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
 
@@ -394,6 +506,51 @@ export function App() {
     });
   }
 
+  async function handleStartQuiz(job: JobRecord) {
+    await runAction("Loading quiz", async () => {
+      const response = await getJobOutput(job.id);
+      const artifact = (await response.json()) as QuizArtifact;
+      setQuizState({
+        questions: artifact.questions,
+        currentIndex: 0,
+        selectedIndex: null,
+        showFeedback: false,
+        score: 0,
+        phase: "question",
+      });
+    });
+  }
+
+  function handleQuizSelect(selectedIndex: number) {
+    setQuizState((current) => {
+      if (!current || current.showFeedback) return current;
+      const question = current.questions[current.currentIndex];
+      const isCorrect = selectedIndex === question.correctIndex;
+      return {
+        ...current,
+        selectedIndex,
+        showFeedback: true,
+        score: isCorrect ? current.score + 1 : current.score,
+      };
+    });
+  }
+
+  function handleQuizNext() {
+    setQuizState((current) => {
+      if (!current) return current;
+      const isLast = current.currentIndex === current.questions.length - 1;
+      if (isLast) {
+        return { ...current, phase: "results" };
+      }
+      return {
+        ...current,
+        currentIndex: current.currentIndex + 1,
+        selectedIndex: null,
+        showFeedback: false,
+      };
+    });
+  }
+
   const indexedCount = workspace?.sources.filter((source) => source.status === "indexed").length ?? 0;
   const totalSources = workspace?.sources.length ?? 0;
   const totalJobs = workspace?.jobs.length ?? 0;
@@ -415,6 +572,14 @@ export function App() {
 
   return (
     <main className="app">
+      {quizState ? (
+        <QuizOverlay
+          state={quizState}
+          onSelect={handleQuizSelect}
+          onNext={handleQuizNext}
+          onClose={() => setQuizState(null)}
+        />
+      ) : null}
       <header className="app-header">
         <h1 className="wordmark">CloudNotebook</h1>
         <div className="header-actions">
@@ -427,6 +592,20 @@ export function App() {
               Working...
             </span>
           ) : null}
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!indexedCount}
+            onClick={() =>
+              void runAction("Creating quiz", async () => {
+                if (!notebookId) return;
+                await createQuizJob(notebookId);
+                await reloadWorkspace(notebookId);
+              })
+            }
+          >
+            Take a quiz
+          </Button>
           <label className={buttonClassName({ variant: "secondary", size: "sm" })}>
             Add file
             <input
@@ -566,6 +745,7 @@ export function App() {
                     preview={jobPreview}
                     isExpanded={jobPreview?.id === job.id}
                     onToggle={(currentJob) => void handleToggleJob(currentJob)}
+                    onStart={(currentJob) => void handleStartQuiz(currentJob)}
                   />
                 ))
               ) : (

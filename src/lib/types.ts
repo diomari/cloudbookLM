@@ -1,6 +1,18 @@
 export type SourceKind = "file" | "url";
 export type SourceStatus = "pending" | "indexed" | "failed";
-export type JobKind = "summary" | "image";
+export type JobKind = "summary" | "image" | "quiz";
+
+export interface QuizQuestion {
+  id: string;
+  question: string;
+  options: [string, string, string, string];
+  correctIndex: 0 | 1 | 2 | 3;
+  explanation: string;
+}
+
+export interface QuizArtifact {
+  questions: QuizQuestion[];
+}
 export type JobStatus = "queued" | "running" | "done" | "failed";
 
 export interface Notebook {

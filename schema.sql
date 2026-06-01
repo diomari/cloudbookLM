@@ -25,7 +25,7 @@ CREATE INDEX IF NOT EXISTS idx_sources_notebook_id ON sources(notebook_id);
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY,
   notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK (kind IN ('summary', 'image')),
+  kind TEXT NOT NULL CHECK (kind IN ('summary', 'image', 'quiz')),
   query TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'done', 'failed')) DEFAULT 'queued',
   artifact_key TEXT,

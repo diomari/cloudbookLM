@@ -5,10 +5,10 @@ import {
 } from "cloudflare:workers";
 import { generateText } from "ai";
 import { createWorkersAI } from "workers-ai-provider";
-import { buildImagePrompt, buildSummaryPrompt } from "../lib/prompts";
+import { buildImagePrompt, buildQuizPrompt, buildSummaryPrompt } from "../lib/prompts";
 import { markJobDone, markJobFailed, markJobRunning, requireJob } from "../lib/db";
 import { searchNotebook } from "../lib/search";
-import type { NotebookWorkflowParams } from "../lib/types";
+import type { NotebookWorkflowParams, QuizArtifact, QuizQuestion } from "../lib/types";
 
 function createGatewayWorkersAI(env: Env) {
   return createWorkersAI({
@@ -97,6 +97,108 @@ async function runImage(env: Env, jobId: string, notebookId: string, query: stri
   };
 }
 
+function extractJson(raw: string): string {
+  const arrayStart = raw.indexOf("[");
+  const objectStart = raw.indexOf("{");
+  let start = -1;
+  if (arrayStart === -1) start = objectStart;
+  else if (objectStart === -1) start = arrayStart;
+  else start = Math.min(arrayStart, objectStart);
+
+  if (start === -1) throw new Error("No JSON found in model output");
+
+  const openChar = raw[start];
+  const closeChar = openChar === "[" ? "]" : "}";
+  let depth = 0;
+  let inString = false;
+  let i = start;
+
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (inString) {
+      if (ch === "\\") {
+        i++; // skip escaped character
+      } else if (ch === '"') {
+        inString = false;
+      }
+    } else {
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === openChar) {
+        depth++;
+      } else if (ch === closeChar && --depth === 0) {
+        return raw.slice(start, i + 1);
+      }
+    }
+    i++;
+  }
+
+  throw new Error("Truncated JSON: no closing bracket found");
+}
+
+function parseQuizArtifact(raw: string): QuizArtifact {
+  const parsed: unknown = JSON.parse(extractJson(raw));
+  const items: unknown[] = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray((parsed as Record<string, unknown>).questions)
+      ? ((parsed as Record<string, unknown>).questions as unknown[])
+      : [];
+
+  if (items.length === 0) {
+    throw new Error("Quiz model returned no questions");
+  }
+
+  const questions: QuizQuestion[] = items.slice(0, 8).map((q, i) => {
+    if (typeof q !== "object" || q === null) {
+      throw new Error(`Question ${i} is not an object`);
+    }
+    const obj = q as Record<string, unknown>;
+    if (
+      typeof obj.question !== "string" ||
+      !Array.isArray(obj.options) ||
+      obj.options.length !== 4 ||
+      typeof obj.correctIndex !== "number" ||
+      obj.correctIndex < 0 ||
+      obj.correctIndex > 3 ||
+      typeof obj.explanation !== "string"
+    ) {
+      throw new Error(`Question ${i} has invalid shape`);
+    }
+    return {
+      id: `q${i + 1}`,
+      question: obj.question,
+      options: obj.options as [string, string, string, string],
+      correctIndex: obj.correctIndex as 0 | 1 | 2 | 3,
+      explanation: obj.explanation,
+    };
+  });
+
+  if (questions.length < 3) {
+    throw new Error("Quiz model returned too few valid questions");
+  }
+
+  return { questions };
+}
+
+async function runQuiz(env: Env, jobId: string, notebookId: string) {
+  const search = await searchNotebook(env, notebookId, "key concepts main arguments findings", 8);
+  const workersai = createGatewayWorkersAI(env);
+  const { text } = await generateText({
+    model: workersai(env.SUMMARY_MODEL),
+    system: "You are a quiz generator. Output only valid JSON. No markdown code fences.",
+    prompt: buildQuizPrompt(search.promptContext),
+    maxOutputTokens: 2048,
+  });
+
+  const artifact = parseQuizArtifact(text.trim());
+  const artifactKey = `jobs/${jobId}/quiz.json`;
+  await env.R2_BUCKET.put(artifactKey, JSON.stringify(artifact), {
+    httpMetadata: { contentType: "application/json; charset=utf-8" },
+  });
+
+  return { key: artifactKey, contentType: "application/json; charset=utf-8" };
+}
+
 export class NotebookWorkflow extends WorkflowEntrypoint<Env, NotebookWorkflowParams> {
   async run(
     event: WorkflowEvent<NotebookWorkflowParams>,
@@ -119,7 +221,10 @@ export class NotebookWorkflow extends WorkflowEntrypoint<Env, NotebookWorkflowPa
           if (job.kind === "summary") {
             return runSummary(this.env, jobId, job.notebook_id, job.query);
           }
-          return runImage(this.env, jobId, job.notebook_id, job.query);
+          if (job.kind === "image") {
+            return runImage(this.env, jobId, job.notebook_id, job.query);
+          }
+          return runQuiz(this.env, jobId, job.notebook_id);
         },
       );
 
